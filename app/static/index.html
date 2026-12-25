@@ -1,0 +1,399 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Movie Subtitle Studio</title>
+<style>
+  :root {
+    --bg: #f3f1ec;
+    --card: #ffffff;
+    --ink: #1a1a1a;
+    --muted: #5b6470;
+    --line: #d8d5cd;
+    --header: #1c2733;
+    --accent: #0f766e;
+    --accent-dark: #0b5e57;
+    --danger: #b3261e;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; background: var(--bg); color: var(--ink);
+    font-family: "Segoe UI", system-ui, -apple-system, Arial, sans-serif;
+    line-height: 1.5;
+  }
+  header {
+    background: var(--header); color: #fff; padding: 18px 20px;
+  }
+  header .wrap { max-width: 960px; margin: 0 auto; display: flex; align-items: center; gap: 12px; }
+  header h1 { font-size: 20px; margin: 0; font-weight: 700; letter-spacing: 0.2px; }
+  header p { margin: 2px 0 0; color: #b9c2cc; font-size: 13px; }
+  main { max-width: 960px; margin: 0 auto; padding: 20px; }
+  .card {
+    background: var(--card); border: 1px solid var(--line);
+    border-radius: 10px; padding: 18px 20px; margin-bottom: 16px;
+  }
+  .card h2 { font-size: 16px; margin: 0 0 10px; }
+  .muted { color: var(--muted); font-size: 13px; }
+  .dropzone {
+    border: 2px dashed #9aa3ad; border-radius: 10px; padding: 28px 16px;
+    text-align: center; cursor: pointer; background: #faf9f6;
+  }
+  .dropzone.dragover { border-color: var(--accent); background: #eef6f5; }
+  .dropzone svg { width: 40px; height: 40px; stroke: var(--accent); }
+  .dropzone p { margin: 8px 0 0; }
+  .row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin-top: 12px; }
+  label { font-size: 13px; font-weight: 600; }
+  select, input[type="text"] {
+    font: inherit; padding: 8px 10px; border: 1px solid var(--line);
+    border-radius: 6px; background: #fff; color: var(--ink);
+  }
+  button {
+    font: inherit; font-weight: 600; cursor: pointer;
+    border: none; border-radius: 6px; padding: 9px 16px;
+    background: var(--accent); color: #fff;
+    display: inline-flex; align-items: center; gap: 7px;
+  }
+  button:hover { background: var(--accent-dark); }
+  button.secondary { background: #fff; color: var(--ink); border: 1px solid var(--line); }
+  button.secondary:hover { background: #f0eee9; }
+  button.danger { background: #fff; color: var(--danger); border: 1px solid #e3b3b0; }
+  button:disabled { opacity: 0.55; cursor: default; }
+  button svg { width: 16px; height: 16px; }
+  .progress-wrap { margin-top: 12px; }
+  .progress-track {
+    height: 12px; background: #e7e4dc; border-radius: 6px; overflow: hidden;
+  }
+  .progress-fill { height: 100%; width: 0%; background: var(--accent); }
+  .stage-line { display: flex; justify-content: space-between; font-size: 13px; margin-top: 6px; }
+  .player-wrap { position: relative; background: #000; border-radius: 8px; overflow: hidden; }
+  .player-wrap video, .player-wrap audio { width: 100%; display: block; }
+  .player-wrap audio { background: #1c2733; }
+  .subtitle-overlay {
+    position: absolute; left: 0; right: 0; bottom: 8%;
+    text-align: center; pointer-events: none; padding: 0 12px;
+  }
+  .subtitle-overlay span {
+    background: rgba(0, 0, 0, 0.75); color: #fff; font-size: 20px;
+    line-height: 1.4; padding: 4px 10px; border-radius: 4px;
+  }
+  .audio-overlay {
+    text-align: center; padding: 14px; background: #1c2733; color: #fff;
+    font-size: 18px; min-height: 56px; border-radius: 8px; margin-top: 8px;
+  }
+  .seg-list { margin-top: 14px; }
+  .seg {
+    display: grid; grid-template-columns: 132px 1fr; gap: 10px;
+    padding: 10px 0; border-top: 1px solid var(--line); align-items: start;
+  }
+  .seg .time { font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; padding-top: 9px; }
+  .seg textarea {
+    width: 100%; font: inherit; resize: vertical; min-height: 40px;
+    padding: 8px 10px; border: 1px solid var(--line); border-radius: 6px;
+  }
+  .seg.active { background: #eef6f5; }
+  .job-item {
+    display: flex; justify-content: space-between; gap: 10px;
+    padding: 8px 0; border-top: 1px solid var(--line); font-size: 14px;
+  }
+  .job-item a { color: var(--accent); text-decoration: none; font-weight: 600; }
+  .status-pill {
+    display: inline-block; font-size: 12px; font-weight: 700;
+    padding: 2px 8px; border-radius: 20px; background: #e7e4dc; color: #444;
+  }
+  .status-pill.done { background: #dcefec; color: #0b5e57; }
+  .status-pill.processing { background: #fdf0d5; color: #7a5b00; }
+  .status-pill.error { background: #fbe3e1; color: var(--danger); }
+  .error-text { color: var(--danger); font-size: 13px; }
+  .hidden { display: none !important; }
+  @media (max-width: 600px) {
+    .seg { grid-template-columns: 1fr; }
+    .subtitle-overlay span { font-size: 16px; }
+  }
+</style>
+</head>
+<body>
+<header>
+  <div class="wrap">
+    <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="#f5b942" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="4" width="20" height="16" rx="2"/><path d="M2 9h20M7 4v5M17 4v5M10 13l5 3-5 3z"/></svg>
+    <div>
+      <h1>Movie Subtitle Studio</h1>
+      <p>Upload a movie or audio file — get English subtitles from any language.</p>
+    </div>
+  </div>
+</header>
+
+<main>
+  <section class="card" id="upload-card">
+    <h2>1. Upload a file</h2>
+    <div class="dropzone" id="dropzone" tabindex="0" role="button" aria-label="Choose a video or audio file">
+      <svg viewBox="0 0 24 24" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
+      <p><strong>Tap to choose a movie or audio file</strong></p>
+      <p class="muted">mp4, mkv, webm, mov, avi &middot; mp3, wav, m4a, ogg, flac &middot; up to 2 GB</p>
+    </div>
+    <input type="file" id="file-input" class="hidden" accept="video/*,audio/*,.mkv,.flac">
+    <div class="row">
+      <label for="model-select">Whisper model</label>
+      <select id="model-select">
+        <option value="tiny">tiny — fastest, rough</option>
+        <option value="base" selected>base — balanced (recommended)</option>
+        <option value="small">small — most accurate, slower</option>
+      </select>
+      <span class="muted">First run downloads the model (base ~150 MB). Processing runs on your PC.</span>
+    </div>
+    <div class="progress-wrap hidden" id="progress-wrap">
+      <div class="progress-track"><div class="progress-fill" id="progress-fill"></div></div>
+      <div class="stage-line"><span id="stage-text">Uploading…</span><span id="progress-pct">0%</span></div>
+      <p class="error-text hidden" id="error-text"></p>
+    </div>
+  </section>
+
+  <section class="card hidden" id="result-card">
+    <h2>2. Watch &amp; edit subtitles</h2>
+    <p class="muted" id="job-meta"></p>
+    <div class="player-wrap" id="player-wrap"></div>
+    <div class="audio-overlay hidden" id="audio-overlay"></div>
+    <div class="row" style="margin-top:14px">
+      <button id="download-srt">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+        Download .srt
+      </button>
+      <button id="download-vtt" class="secondary">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+        Download .vtt
+      </button>
+      <button id="save-edits" class="secondary">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"/><polyline points="17 21 17 13 7 13 7 21"/><polyline points="7 3 7 8 15 8"/></svg>
+        Save edits
+      </button>
+      <span class="muted" id="save-status"></span>
+    </div>
+    <div class="seg-list" id="seg-list"></div>
+  </section>
+
+  <section class="card">
+    <h2>Recent jobs on this PC</h2>
+    <div id="job-list"><p class="muted">No jobs yet.</p></div>
+  </section>
+</main>
+
+<script>
+const $ = (id) => document.getElementById(id);
+const dropzone = $("dropzone"), fileInput = $("file-input");
+const modelSelect = $("model-select");
+let currentJob = null, pollTimer = null, mediaEl = null;
+
+function fmtTime(s) {
+  const m = Math.floor(s / 60), sec = (s % 60).toFixed(1).padStart(4, "0");
+  return m + ":" + sec;
+}
+function fmtClock(s) {
+  const h = String(Math.floor(s / 3600)).padStart(2, "0");
+  const m = String(Math.floor((s % 3600) / 60)).padStart(2, "0");
+  const sec = (s % 60).toFixed(3).padStart(6, "0");
+  return h + ":" + m + ":" + sec;
+}
+
+dropzone.addEventListener("click", () => fileInput.click());
+dropzone.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") fileInput.click(); });
+["dragover", "dragenter"].forEach(ev => dropzone.addEventListener(ev, (e) => { e.preventDefault(); dropzone.classList.add("dragover"); }));
+["dragleave", "drop"].forEach(ev => dropzone.addEventListener(ev, (e) => { e.preventDefault(); dropzone.classList.remove("dragover"); }));
+dropzone.addEventListener("drop", (e) => {
+  const f = e.dataTransfer.files && e.dataTransfer.files[0];
+  if (f) startUpload(f);
+});
+fileInput.addEventListener("change", () => {
+  const f = fileInput.files && fileInput.files[0];
+  if (f) startUpload(f);
+  fileInput.value = "";
+});
+
+async function startUpload(file) {
+  const form = new FormData();
+  form.append("file", file);
+  form.append("model_size", modelSelect.value);
+  $("progress-wrap").classList.remove("hidden");
+  $("error-text").classList.add("hidden");
+  $("stage-text").textContent = "Uploading…";
+  setProgress(1);
+  $("result-card").classList.add("hidden");
+  try {
+    const res = await fetch("/api/jobs", { method: "POST", body: form });
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}));
+      throw new Error(err.detail || ("Upload failed (" + res.status + ")"));
+    }
+    const job = await res.json();
+    currentJob = job;
+    $("stage-text").textContent = "Queued — the PC is starting…";
+    pollJob(job.job_id);
+    refreshJobList();
+  } catch (e) {
+    showError(e.message);
+  }
+}
+
+function setProgress(pct) {
+  $("progress-fill").style.width = Math.min(100, Math.max(0, pct)) + "%";
+  $("progress-pct").textContent = Math.round(pct) + "%";
+}
+function showError(msg) {
+  const el = $("error-text");
+  el.textContent = msg;
+  el.classList.remove("hidden");
+  $("stage-text").textContent = "Error";
+}
+
+function pollJob(jobId) {
+  clearInterval(pollTimer);
+  pollTimer = setInterval(async () => {
+    try {
+      const res = await fetch("/api/jobs/" + jobId);
+      if (!res.ok) { clearInterval(pollTimer); showError("Lost track of the job."); return; }
+      const job = await res.json();
+      currentJob = job;
+      setProgress(job.progress || 0);
+      $("stage-text").textContent = job.stage ? job.stage.charAt(0).toUpperCase() + job.stage.slice(1) : job.status;
+      if (job.status === "done") {
+        clearInterval(pollTimer);
+        renderResult(job);
+        refreshJobList();
+      } else if (job.status === "error") {
+        clearInterval(pollTimer);
+        showError(job.error || "Processing failed.");
+        refreshJobList();
+      }
+    } catch (e) {
+      clearInterval(pollTimer);
+      showError("Could not reach the server: " + e.message);
+    }
+  }, 1500);
+}
+
+function renderResult(job) {
+  $("result-card").classList.remove("hidden");
+  const lang = job.detected_language ? "Detected language: " + job.detected_language : "";
+  const dur = job.duration ? " · Length: " + fmtTime(job.duration) : "";
+  $("job-meta").textContent = job.filename + " · " + job.segment_count + " subtitle lines" + dur + (lang ? " · " + lang : "");
+  $("save-status").textContent = "";
+
+  const wrap = $("player-wrap");
+  wrap.innerHTML = "";
+  const overlay = $("audio-overlay");
+  overlay.classList.add("hidden");
+  overlay.textContent = "";
+
+  const mediaUrl = "/api/jobs/" + job.job_id + "/media";
+  if (job.media_type === "video") {
+    const video = document.createElement("video");
+    video.src = mediaUrl; video.controls = true; video.playsInline = true; video.preload = "metadata";
+    const ov = document.createElement("div");
+    ov.className = "subtitle-overlay"; ov.innerHTML = "<span></span>";
+    wrap.appendChild(video); wrap.appendChild(ov);
+    mediaEl = video;
+    video.addEventListener("timeupdate", () => syncOverlay(video.currentTime, ov.querySelector("span")));
+    video.addEventListener("seeked", () => syncOverlay(video.currentTime, ov.querySelector("span")));
+  } else {
+    const audio = document.createElement("audio");
+    audio.src = mediaUrl; audio.controls = true; audio.preload = "metadata";
+    wrap.appendChild(audio);
+    mediaEl = audio;
+    overlay.classList.remove("hidden");
+    audio.addEventListener("timeupdate", () => { overlay.textContent = activeText(audio.currentTime); });
+    audio.addEventListener("seeked", () => { overlay.textContent = activeText(audio.currentTime); });
+  }
+
+  const list = $("seg-list");
+  list.innerHTML = "";
+  (job.segments || []).forEach((seg, i) => {
+    const row = document.createElement("div");
+    row.className = "seg"; row.dataset.index = i;
+    const t = document.createElement("div");
+    t.className = "time";
+    t.textContent = fmtClock(seg.start) + " → " + fmtClock(seg.end);
+    const ta = document.createElement("textarea");
+    ta.value = seg.text; ta.rows = 2;
+    ta.addEventListener("input", () => { currentJob.segments[i].text = ta.value; });
+    row.appendChild(t); row.appendChild(ta);
+    row.addEventListener("click", () => { if (mediaEl) { mediaEl.currentTime = seg.start + 0.01; mediaEl.play().catch(() => {}); } });
+    list.appendChild(row);
+  });
+  document.getElementById("result-card").scrollIntoView({ behavior: "smooth" });
+}
+
+function activeText(t) {
+  if (!currentJob) return "";
+  const seg = (currentJob.segments || []).find(s => t >= s.start && t <= s.end);
+  return seg ? seg.text : "";
+}
+function syncOverlay(t, spanEl) {
+  const text = activeText(t);
+  spanEl.textContent = text;
+  spanEl.parentElement.style.display = text ? "block" : "none";
+  document.querySelectorAll(".seg").forEach((row) => {
+    const i = Number(row.dataset.index);
+    const s = currentJob.segments[i];
+    row.classList.toggle("active", !!s && t >= s.start && t <= s.end);
+  });
+}
+
+$("download-srt").addEventListener("click", () => {
+  if (currentJob) window.location.href = "/api/jobs/" + currentJob.job_id + "/srt";
+});
+$("download-vtt").addEventListener("click", () => {
+  if (currentJob) window.location.href = "/api/jobs/" + currentJob.job_id + "/vtt";
+});
+$("save-edits").addEventListener("click", async () => {
+  if (!currentJob) return;
+  $("save-status").textContent = "Saving…";
+  try {
+    const res = await fetch("/api/jobs/" + currentJob.job_id + "/segments", {
+      method: "PUT", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ segments: currentJob.segments }),
+    });
+    if (!res.ok) throw new Error("Save failed (" + res.status + ")");
+    $("save-status").textContent = "Saved — downloads now use the edited text.";
+  } catch (e) {
+    $("save-status").textContent = e.message;
+  }
+});
+
+async function refreshJobList() {
+  try {
+    const res = await fetch("/api/jobs");
+    const jobs = await res.json();
+    const el = $("job-list");
+    if (!jobs.length) { el.innerHTML = "<p class='muted'>No jobs yet.</p>"; return; }
+    el.innerHTML = "";
+    jobs.slice().reverse().forEach((j) => {
+      const div = document.createElement("div");
+      div.className = "job-item";
+      const left = document.createElement("span");
+      const a = document.createElement("a");
+      a.href = "#"; a.textContent = j.filename;
+      a.addEventListener("click", async (e) => {
+        e.preventDefault();
+        const r = await fetch("/api/jobs/" + j.job_id);
+        const full = await r.json();
+        currentJob = full;
+        if (full.status === "done") renderResult(full);
+        else { $("progress-wrap").classList.remove("hidden"); pollJob(j.job_id); }
+      });
+      left.appendChild(a);
+      left.appendChild(document.createTextNode("  "));
+      const pill = document.createElement("span");
+      pill.className = "status-pill " + j.status;
+      pill.textContent = j.status + (j.status === "processing" ? " " + Math.round(j.progress) + "%" : "");
+      left.appendChild(pill);
+      const dl = document.createElement("a");
+      dl.textContent = j.status === "done" ? "Download .srt" : "";
+      dl.href = "/api/jobs/" + j.job_id + "/srt";
+      div.appendChild(left); div.appendChild(dl);
+      el.appendChild(div);
+    });
+  } catch (e) { /* server not up yet — leave list alone */ }
+}
+refreshJobList();
+</script>
+</body>
+</html>
