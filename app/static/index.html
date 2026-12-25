@@ -97,6 +97,8 @@
     padding: 8px 0; border-top: 1px solid var(--line); font-size: 14px;
   }
   .job-item a { color: var(--accent); text-decoration: none; font-weight: 600; }
+  .job-right { display: flex; gap: 8px; align-items: center; }
+  .job-right button.danger { padding: 4px 10px; font-size: 13px; }
   .status-pill {
     display: inline-block; font-size: 12px; font-weight: 700;
     padding: 2px 8px; border-radius: 20px; background: #e7e4dc; color: #444;
@@ -170,6 +172,23 @@
       </button>
       <span class="muted" id="save-status"></span>
     </div>
+    <div class="row hidden" id="export-row">
+      <label for="export-res">Video with subtitles</label>
+      <select id="export-res">
+        <option value="480p">480p — smallest file</option>
+        <option value="720p" selected>720p — balanced</option>
+        <option value="original">Original size</option>
+      </select>
+      <button id="export-video">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="4" width="20" height="16" rx="2"/><path d="M2 9h20M7 4v5M17 4v5M10 13l5 3-5 3z"/></svg>
+        <span id="export-video-label">Download video (720p, subtitles)</span>
+      </button>
+      <span class="muted" id="export-status"></span>
+    </div>
+    <div class="progress-wrap hidden" id="export-progress-wrap">
+      <div class="progress-track"><div class="progress-fill" id="export-progress-fill"></div></div>
+      <div class="stage-line"><span id="export-stage-text">Exporting…</span><span id="export-progress-pct">0%</span></div>
+    </div>
     <div class="seg-list" id="seg-list"></div>
   </section>
 
@@ -183,7 +202,7 @@
 const $ = (id) => document.getElementById(id);
 const dropzone = $("dropzone"), fileInput = $("file-input");
 const modelSelect = $("model-select");
-let currentJob = null, pollTimer = null, mediaEl = null;
+let currentJob = null, pollTimer = null, exportTimer = null, mediaEl = null;
 
 function fmtTime(s) {
   const m = Math.floor(s / 60), sec = (s % 60).toFixed(1).padStart(4, "0");
@@ -219,6 +238,9 @@ async function startUpload(file) {
   $("stage-text").textContent = "Uploading…";
   setProgress(1);
   $("result-card").classList.add("hidden");
+  $("export-row").classList.add("hidden");
+  $("export-progress-wrap").classList.add("hidden");
+  clearInterval(exportTimer);
   try {
     const res = await fetch("/api/jobs", { method: "POST", body: form });
     if (!res.ok) {
@@ -278,6 +300,19 @@ function renderResult(job) {
   const dur = job.duration ? " · Length: " + fmtTime(job.duration) : "";
   $("job-meta").textContent = job.filename + " · " + job.segment_count + " subtitle lines" + dur + (lang ? " · " + lang : "");
   $("save-status").textContent = "";
+
+  // Burned-in video export: video jobs only, never for audio-only jobs.
+  const exportRow = $("export-row");
+  if (job.media_type === "video") {
+    exportRow.classList.remove("hidden");
+    $("export-progress-wrap").classList.add("hidden");
+    updateExportButton();
+    const ex = job.export;
+    if (ex && (ex.status === "processing" || ex.status === "queued")) pollExport(job.job_id);
+  } else {
+    exportRow.classList.add("hidden");
+    clearInterval(exportTimer);
+  }
 
   const wrap = $("player-wrap");
   wrap.innerHTML = "";
@@ -360,6 +395,90 @@ $("save-edits").addEventListener("click", async () => {
   }
 });
 
+// --- Burned-in video export (video jobs only) ---
+function exportLabel(res) {
+  return "Download video (" + res + ", subtitles)";
+}
+function exportFor(res) {
+  return (currentJob && currentJob.export && currentJob.export.resolution === res)
+    ? currentJob.export : null;
+}
+function updateExportButton() {
+  const res = $("export-res").value;
+  const btn = $("export-video");
+  const label = $("export-video-label");
+  const ex = exportFor(res);
+  if (ex && (ex.status === "processing" || ex.status === "queued")) {
+    btn.disabled = true;
+    label.textContent = "Exporting… " + Math.round(ex.progress || 0) + "%";
+    $("export-status").textContent = "";
+  } else {
+    btn.disabled = false;
+    label.textContent = exportLabel(res);
+    if (ex && ex.status === "done") {
+      $("export-status").textContent = "Ready — tap the button to download the video.";
+    } else if (ex && ex.status === "error") {
+      $("export-status").textContent = "Export failed: " + (ex.error || "unknown error");
+    } else {
+      $("export-status").textContent = "";
+    }
+  }
+}
+function pollExport(jobId) {
+  clearInterval(exportTimer);
+  exportTimer = setInterval(async () => {
+    try {
+      const res = await fetch("/api/jobs/" + jobId);
+      if (!res.ok) { clearInterval(exportTimer); return; }
+      const job = await res.json();
+      currentJob = job;
+      const ex = job.export;
+      if (!ex) { clearInterval(exportTimer); updateExportButton(); return; }
+      $("export-progress-fill").style.width = (ex.progress || 0) + "%";
+      $("export-progress-pct").textContent = Math.round(ex.progress || 0) + "%";
+      $("export-stage-text").textContent = ex.stage
+        ? ex.stage.charAt(0).toUpperCase() + ex.stage.slice(1) : ex.status;
+      updateExportButton();
+      if (ex.status === "done" || ex.status === "error") {
+        clearInterval(exportTimer);
+        $("export-progress-wrap").classList.add("hidden");
+        updateExportButton();
+      }
+    } catch (e) { clearInterval(exportTimer); }
+  }, 1500);
+}
+$("export-res").addEventListener("change", updateExportButton);
+$("export-video").addEventListener("click", async () => {
+  if (!currentJob) return;
+  const res = $("export-res").value;
+  const ex = exportFor(res);
+  if (ex && ex.status === "done") {
+    window.location.href = "/api/jobs/" + currentJob.job_id + "/export/download";
+    return;
+  }
+  $("export-status").textContent = "";
+  $("export-progress-wrap").classList.remove("hidden");
+  $("export-progress-fill").style.width = "0%";
+  $("export-progress-pct").textContent = "0%";
+  $("export-stage-text").textContent = "Starting export…";
+  try {
+    const r = await fetch("/api/jobs/" + currentJob.job_id + "/export", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ resolution: res }),
+    });
+    if (!r.ok) {
+      const err = await r.json().catch(() => ({}));
+      throw new Error(err.detail || ("Export failed (" + r.status + ")"));
+    }
+    currentJob.export = await r.json();
+    updateExportButton();
+    pollExport(currentJob.job_id);
+  } catch (e) {
+    $("export-status").textContent = e.message;
+    $("export-progress-wrap").classList.add("hidden");
+  }
+});
+
 async function refreshJobList() {
   try {
     const res = await fetch("/api/jobs");
@@ -390,7 +509,34 @@ async function refreshJobList() {
       const dl = document.createElement("a");
       dl.textContent = j.status === "done" ? "Download .srt" : "";
       dl.href = "/api/jobs/" + j.job_id + "/srt";
-      div.appendChild(left); div.appendChild(dl);
+      const right = document.createElement("span");
+      right.className = "job-right";
+      right.appendChild(dl);
+      const del = document.createElement("button");
+      del.className = "danger";
+      del.textContent = "Delete";
+      del.addEventListener("click", async (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        del.disabled = true;
+        del.textContent = "Deleting…";
+        try {
+          const r = await fetch("/api/jobs/" + j.job_id, { method: "DELETE" });
+          if (!r.ok) throw new Error("Delete failed (" + r.status + ")");
+          if (currentJob && currentJob.job_id === j.job_id) {
+            currentJob = null;
+            clearInterval(pollTimer);
+            clearInterval(exportTimer);
+            $("result-card").classList.add("hidden");
+          }
+          refreshJobList();
+        } catch (err) {
+          del.disabled = false;
+          del.textContent = "Delete";
+        }
+      });
+      right.appendChild(del);
+      div.appendChild(left); div.appendChild(right);
       el.appendChild(div);
     });
   } catch (e) { /* server not up yet — leave list alone */ }

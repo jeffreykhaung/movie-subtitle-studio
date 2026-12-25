@@ -168,3 +168,143 @@ def test_delete_job(client):
     _wait_done(client, job_id)
     assert client.delete(f"/api/jobs/{job_id}").status_code == 200
     assert client.get(f"/api/jobs/{job_id}").status_code == 404
+
+
+def test_delete_removes_from_list(client):
+    res = client.post(
+        "/api/jobs",
+        files={"file": ("clip.mp3", io.BytesIO(_tiny_wav_bytes()), "audio/mpeg")},
+        data={"model_size": "tiny"},
+    )
+    job_id = res.json()["job_id"]
+    _wait_done(client, job_id)
+    assert len(client.get("/api/jobs").json()) == 1
+    assert client.delete(f"/api/jobs/{job_id}").status_code == 200
+    assert client.get("/api/jobs").json() == []
+
+
+def _done_video_job(client):
+    res = client.post(
+        "/api/jobs",
+        files={"file": ("clip.mp4", io.BytesIO(_tiny_wav_bytes()), "video/mp4")},
+        data={"model_size": "tiny"},
+    )
+    assert res.status_code == 202
+    job_id = res.json()["job_id"]
+    _wait_done(client, job_id)
+    return job_id
+
+
+def _wait_export(client, job_id, timeout=10.0):
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        body = client.get(f"/api/jobs/{job_id}").json()
+        export = body.get("export") or {}
+        if export.get("status") in ("done", "error"):
+            return export
+        time.sleep(0.1)
+    raise AssertionError("export did not finish in time")
+
+
+@pytest.fixture()
+def _stub_burn(monkeypatch):
+    """Replace the real FFmpeg burn with an instant fake .mp4."""
+
+    def fake_burn(input_path, srt_path, output_path, resolution="720p",
+                  progress_cb=None, duration=None):
+        output_path.parent.mkdir(parents=True, exist_ok=True)
+        output_path.write_bytes(b"fake mp4 data")
+        if progress_cb is not None:
+            progress_cb(1.0, "burning subtitles")
+        return output_path
+
+    monkeypatch.setattr(main, "burn_subtitles", fake_burn)
+
+
+def test_export_audio_job_rejected(client):
+    res = client.post(
+        "/api/jobs",
+        files={"file": ("clip.mp3", io.BytesIO(_tiny_wav_bytes()), "audio/mpeg")},
+        data={"model_size": "tiny"},
+    )
+    job_id = res.json()["job_id"]
+    _wait_done(client, job_id)
+    assert client.post(f"/api/jobs/{job_id}/export",
+                       json={"resolution": "720p"}).status_code == 400
+
+
+def test_export_requires_done_job(client):
+    main.jobs["fake123"] = {
+        "job_id": "fake123",
+        "filename": "clip.mp4",
+        "stored_name": "fake123.mp4",
+        "media_type": "video",
+        "model_size": "tiny",
+        "status": "processing",
+        "stage": "transcribing",
+        "progress": 50.0,
+        "detected_language": None,
+        "duration": None,
+        "segments": [],
+        "error": None,
+        "export": None,
+    }
+    assert client.post("/api/jobs/fake123/export",
+                       json={"resolution": "720p"}).status_code == 409
+
+
+def test_export_bad_resolution(client):
+    job_id = _done_video_job(client)
+    assert client.post(f"/api/jobs/{job_id}/export",
+                       json={"resolution": "4k"}).status_code == 400
+
+
+def test_export_unknown_job_404(client):
+    assert client.post("/api/jobs/nope/export",
+                       json={"resolution": "720p"}).status_code == 404
+    assert client.get("/api/jobs/nope/export").status_code == 404
+    assert client.get("/api/jobs/nope/export/download").status_code == 404
+
+
+def test_export_download_before_ready(client):
+    job_id = _done_video_job(client)
+    assert client.get(f"/api/jobs/{job_id}/export/download").status_code == 404
+    assert client.get(f"/api/jobs/{job_id}/export").status_code == 404
+
+
+def test_export_flow_and_download(client, _stub_burn):
+    job_id = _done_video_job(client)
+    res = client.post(f"/api/jobs/{job_id}/export", json={"resolution": "480p"})
+    assert res.status_code == 202
+    assert res.json()["resolution"] == "480p"
+
+    export = _wait_export(client, job_id)
+    assert export["status"] == "done"
+    assert export["progress"] == 100.0
+
+    state = client.get(f"/api/jobs/{job_id}/export")
+    assert state.status_code == 200
+    assert state.json()["status"] == "done"
+
+    dl = client.get(f"/api/jobs/{job_id}/export/download")
+    assert dl.status_code == 200
+    assert dl.headers["content-type"] == "video/mp4"
+    assert dl.content == b"fake mp4 data"
+    assert "480p" in dl.headers["content-disposition"]
+
+    # Re-requesting the same finished export reuses it, no new job.
+    again = client.post(f"/api/jobs/{job_id}/export", json={"resolution": "480p"})
+    assert again.status_code == 200
+    assert again.json()["status"] == "done"
+
+
+def test_delete_removes_export_file(client, _stub_burn):
+    job_id = _done_video_job(client)
+    client.post(f"/api/jobs/{job_id}/export", json={"resolution": "720p"})
+    _wait_export(client, job_id)
+    export_path = main.OUTPUT_DIR / f"{job_id}_export_720p.mp4"
+    assert export_path.exists()
+
+    assert client.delete(f"/api/jobs/{job_id}").status_code == 200
+    assert not export_path.exists()
+    assert client.get(f"/api/jobs/{job_id}/export/download").status_code == 404

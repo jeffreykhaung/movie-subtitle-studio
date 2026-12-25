@@ -19,7 +19,13 @@ from fastapi import FastAPI, File, Form, HTTPException, UploadFile
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
-from app.processing import MODEL_SIZES, extract_audio, transcribe_file
+from app.processing import (
+    EXPORT_RESOLUTIONS,
+    MODEL_SIZES,
+    burn_subtitles,
+    extract_audio,
+    transcribe_file,
+)
 from app.subtitles import normalise_segments, segments_to_srt, segments_to_vtt
 
 BASE_DIR = Path(__file__).resolve().parent.parent
@@ -55,6 +61,7 @@ def _job_view(job: dict) -> dict:
         "duration": job.get("duration"),
         "segment_count": len(job.get("segments", [])),
         "error": job.get("error"),
+        "export": job.get("export"),
     }
 
 
@@ -160,6 +167,7 @@ async def create_job(
         "duration": None,
         "segments": [],
         "error": None,
+        "export": None,  # burned-in video export state, if requested
     }
     with _jobs_lock:
         jobs[job_id] = job
@@ -253,7 +261,128 @@ def delete_job(job_id: str):
     (UPLOAD_DIR / job["stored_name"]).unlink(missing_ok=True)
     for suffix in (".srt", ".vtt", ".wav"):
         (OUTPUT_DIR / f"{job_id}{suffix}").unlink(missing_ok=True)
+    for export_file in OUTPUT_DIR.glob(f"{job_id}_export_*.mp4"):
+        export_file.unlink(missing_ok=True)
     return {"deleted": job_id}
+
+
+def _run_export(job_id: str, resolution: str) -> None:
+    """Background worker: burn subtitles into the video and compress it."""
+    job = jobs[job_id]
+    export = job["export"]
+    try:
+        with _jobs_lock:
+            export["status"] = "processing"
+            export["stage"] = "burning subtitles"
+            export["progress"] = 2.0
+        srt_path = OUTPUT_DIR / f"{job_id}.srt"
+        if not srt_path.exists():
+            raise RuntimeError("Subtitles are not ready yet.")
+        output_path = OUTPUT_DIR / f"{job_id}_export_{resolution}.mp4"
+        input_path = UPLOAD_DIR / job["stored_name"]
+
+        def on_export(fraction: float, stage: str) -> None:
+            with _jobs_lock:
+                export["progress"] = round(fraction * 100, 1)
+                export["stage"] = stage
+
+        burn_subtitles(
+            input_path,
+            srt_path,
+            output_path,
+            resolution=resolution,
+            progress_cb=on_export,
+            duration=job.get("duration"),
+        )
+        with _jobs_lock:
+            export["status"] = "done"
+            export["stage"] = "done"
+            export["progress"] = 100.0
+            export["filename"] = output_path.name
+    except Exception as exc:  # noqa: BLE001 - surface any failure to the UI
+        import traceback
+
+        traceback.print_exc()
+        with _jobs_lock:
+            export["status"] = "error"
+            export["stage"] = "error"
+            export["error"] = str(exc)
+
+
+@app.post("/api/jobs/{job_id}/export")
+def request_export(job_id: str, payload: dict | None = None) -> JSONResponse:
+    job = jobs.get(job_id)
+    if job is None:
+        raise HTTPException(status_code=404, detail="Job not found.")
+    if job["media_type"] != "video":
+        raise HTTPException(
+            status_code=400,
+            detail="Only video jobs can be exported with subtitles burned in.",
+        )
+    if job["status"] != "done":
+        raise HTTPException(
+            status_code=409, detail="Subtitles are not ready yet."
+        )
+    resolution = (payload or {}).get("resolution", "720p")
+    if resolution not in EXPORT_RESOLUTIONS:
+        raise HTTPException(
+            status_code=400,
+            detail=f"resolution must be one of: {', '.join(EXPORT_RESOLUTIONS)}",
+        )
+    with _jobs_lock:
+        existing = job.get("export")
+        if existing and existing["status"] in ("queued", "processing"):
+            return JSONResponse(status_code=202, content=existing)
+        if (
+            existing
+            and existing["status"] == "done"
+            and existing["resolution"] == resolution
+        ):
+            return JSONResponse(status_code=200, content=existing)
+        export = {
+            "job_id": job_id,
+            "resolution": resolution,
+            "status": "queued",
+            "stage": "queued",
+            "progress": 0.0,
+            "error": None,
+            "filename": None,
+        }
+        job["export"] = export
+    thread = threading.Thread(
+        target=_run_export, args=(job_id, resolution), daemon=True
+    )
+    thread.start()
+    return JSONResponse(status_code=202, content=export)
+
+
+@app.get("/api/jobs/{job_id}/export")
+def get_export(job_id: str) -> dict:
+    job = jobs.get(job_id)
+    if job is None:
+        raise HTTPException(status_code=404, detail="Job not found.")
+    export = job.get("export")
+    if export is None:
+        raise HTTPException(status_code=404, detail="No export for this job yet.")
+    return export
+
+
+@app.get("/api/jobs/{job_id}/export/download")
+def download_export(job_id: str):
+    job = jobs.get(job_id)
+    if job is None:
+        raise HTTPException(status_code=404, detail="Job not found.")
+    export = job.get("export")
+    if export is None or export["status"] != "done" or not export.get("filename"):
+        raise HTTPException(status_code=404, detail="Export is not ready yet.")
+    path = OUTPUT_DIR / export["filename"]
+    if not path.exists():
+        raise HTTPException(status_code=404, detail="Export file not found.")
+    return FileResponse(
+        path,
+        media_type="video/mp4",
+        filename=f"{Path(job['filename']).stem}.en-subs-{export['resolution']}.mp4",
+    )
 
 
 # --- Web UI (served last so /api/* routes win) ---

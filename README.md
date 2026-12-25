@@ -18,7 +18,11 @@ on the same Wi-Fi — the PC does all the heavy work.
    language (Burmese, Thai, Korean, anything Whisper knows) and outputs
    English text with timestamps.
 4. You watch the video with subtitles overlaid in sync, edit any line,
-   and download the `.srt` (or `.vtt`).
+   and download the `.srt` (or `.vtt`). For video jobs you can also
+   download a compressed copy of the video with the English subtitles
+   burned into the picture (480p, 720p, or original size).
+5. The **Recent jobs** list has a **Delete** button on each job to remove
+   it and its files from the PC.
 
 No cloud service, no API key, no account. Everything runs locally.
 
@@ -142,7 +146,10 @@ accurate.
 | `GET` | `/api/jobs/{id}/srt` | Download the `.srt` file |
 | `GET` | `/api/jobs/{id}/vtt` | Download the `.vtt` file |
 | `PUT` | `/api/jobs/{id}/segments` | Save edited subtitles (JSON `{"segments": [...]}`) |
-| `DELETE` | `/api/jobs/{id}` | Delete a job and its files |
+| `POST` | `/api/jobs/{id}/export` | Start a burned-in video export (JSON `{"resolution": "480p" \| "720p" \| "original"}`, default `720p`) — video jobs only |
+| `GET` | `/api/jobs/{id}/export` | Export status and progress |
+| `GET` | `/api/jobs/{id}/export/download` | Download the finished `.mp4` with subtitles burned in |
+| `DELETE` | `/api/jobs/{id}` | Delete a job and its files (including exports) |
 
 Jobs live in memory while the server runs; uploaded files and subtitles
 are stored under `data/` (ignored by git).
@@ -154,8 +161,21 @@ are stored under `data/` (ignored by git).
 pytest -q
 ```
 
-Covers SRT/VTT formatting and timestamp math, plus the API endpoints
-(upload / status / download) with a mocked transcriber.
+## Video export (subtitles burned in)
+
+On a finished **video** job, pick a size (480p, 720p, or original) and
+tap **Download video (720p, subtitles)**. The PC burns the current
+English subtitles into the picture with FFmpeg and compresses the video
+(H.264, crf 28, fast preset, AAC audio), so the file is smaller than the
+original and plays with subtitles anywhere — no subtitle file needed.
+Progress shows live; the button is disabled while the export runs, and
+tapping it again once it is ready downloads the `.mp4`. Audio-only jobs
+have no video to burn, so the export row stays hidden for them.
+
+Covers SRT/VTT formatting and timestamp math, the API endpoints
+(upload / status / download / delete / export) with a mocked
+transcriber, and the real FFmpeg burn (path escaping, resolution,
+compression, duration) on a tiny generated test video.
 
 ## Project layout
 
