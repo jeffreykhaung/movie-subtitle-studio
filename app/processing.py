@@ -20,8 +20,9 @@ import numpy as np
 _MODEL_CACHE: dict[str, object] = {}
 _MODEL_LOCK = threading.Lock()
 
-# Whisper model sizes offered in the UI. tiny ~75MB, base ~150MB, small ~500MB.
-MODEL_SIZES = ("tiny", "base", "small")
+# Whisper model sizes offered in the UI. tiny ~75MB, base ~150MB, small ~500MB,
+# medium ~1.5GB, large ~3GB.
+MODEL_SIZES = ("tiny", "base", "small", "medium", "large")
 
 
 def extract_audio(input_path: Path, output_path: Path) -> Path:

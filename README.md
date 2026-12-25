@@ -63,7 +63,7 @@ You should see `Application startup complete` and
 `Uvicorn running on http://0.0.0.0:8000`.
 
 > The first run downloads the Whisper model (base is about **150 MB**,
-> tiny ~75 MB, small ~500 MB). It is cached after that, so later runs
+> tiny ~75 MB, small ~500 MB, medium ~1.5 GB, large ~3 GB). It is cached after that, so later runs
 > start fast. Keep the PowerShell window open while you use the app.
 
 ## Open it from your phone
@@ -95,11 +95,13 @@ New-NetFirewallRule -DisplayName "Movie Subtitle Studio" -Direction Inbound -Loc
 
 ## Choosing a model
 
-| Model | Download | Speed (CPU) | Quality |
-|-------|----------|-------------|---------|
-| tiny  | ~75 MB   | fastest     | rough, short lines |
-| base  | ~150 MB  | balanced    | good (default) |
-| small | ~500 MB  | slower      | best of the three |
+| Model  | Download | Speed (CPU) | Quality |
+|--------|----------|-------------|---------|
+| tiny   | ~75 MB   | fastest     | rough, short lines |
+| base   | ~150 MB  | balanced    | good (default) |
+| small  | ~500 MB  | slower      | better |
+| medium | ~1.5 GB  | much slower | very good |
+| large  | ~3 GB    | slowest     | best |
 
 Pick the model in the web UI before uploading. Long movies take a
 while on CPU — roughly 0.5–2× the movie length depending on the model
